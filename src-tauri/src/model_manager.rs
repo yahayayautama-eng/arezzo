@@ -385,10 +385,21 @@ pub async fn import_local_model_pack(
         .find(|p| p.id == pack_id)
         .ok_or_else(|| format!("Unknown model pack '{pack_id}'"))?;
 
+    if def.id == "ort-runtime" {
+        // The runtime is native code loaded into the process; only the hash-verified download may install it.
+        return Err("ONNX Runtime can only be installed through the verified download.".to_string());
+    }
     crate::audio_io::ensure_path_allowed(&app, &source_path)?;
     let src = Path::new(&source_path);
     if !src.is_file() {
         return Err(format!("Model file does not exist: {source_path}"));
+    }
+    let is_onnx = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("onnx"));
+    if !is_onnx {
+        return Err("Only .onnx model files can be imported.".to_string());
     }
     let dir = models_dir(&app)?;
     let target = dir.join(def.file_name);
@@ -423,4 +434,40 @@ pub async fn delete_model_pack(pack_id: String, app: AppHandle) -> Result<(), St
             .map_err(|e| format!("Failed deleting model file: {e}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hasher_matches_known_vectors() {
+        let mut h = Hasher::new(ExpectedHash::Sha256(""));
+        h.update(b"ab");
+        h.update(b"c");
+        assert_eq!(
+            h.finish_hex(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let mut h = Hasher::new(ExpectedHash::Sha512(""));
+        h.update(b"abc");
+        assert!(h.finish_hex().starts_with("ddaf35a193617aba"));
+    }
+
+    #[test]
+    fn every_pack_pins_a_well_formed_hash() {
+        for def in MODEL_PACKS {
+            let (hex, len) = match def.expected {
+                ExpectedHash::Sha256(h) => (h, 64),
+                ExpectedHash::Sha512(h) => (h, 128),
+            };
+            assert_eq!(hex.len(), len, "{}", def.id);
+            assert!(
+                hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "{} hash must be lowercase hex to match finish_hex()",
+                def.id
+            );
+            assert!(!def.download_url.is_empty(), "{}", def.id);
+        }
+    }
 }

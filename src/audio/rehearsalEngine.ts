@@ -75,7 +75,10 @@ class RehearsalAudioEngine {
   ): Promise<MixerTrack> {
     const ctx = this.ensureContext();
     const stretch = await SignalsmithStretch(ctx, {
-      numberOfInputs: 0,
+      // One unconnected input, not 0: signalsmith-stretch 1.3.2 reads inputList[0].length while
+      // inactive and throws in the worklet when there are no inputs. An empty input list keeps
+      // it on the buffer-playback path.
+      numberOfInputs: 1,
       numberOfOutputs: 1,
       outputChannelCount: [2],
     });

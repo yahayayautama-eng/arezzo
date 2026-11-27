@@ -100,7 +100,7 @@ export function ModelManager() {
                 )}
 
                 <div className="flex items-center gap-2">
-                  {isTauriRuntime() && (
+                  {isTauriRuntime() && pack.id !== 'ort-runtime' && (
                     <motion.button
                       type="button"
                       whileTap={{ scale: 0.96 }}

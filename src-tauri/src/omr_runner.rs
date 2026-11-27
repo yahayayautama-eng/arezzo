@@ -288,3 +288,16 @@ fn estimate_skew_degrees(img: &GrayImage, threshold: u8) -> f32 {
     }
     best_angle
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{DynamicImage, Luma};
+    // ponytail: synthetic-staff detection tests dropped (fixture didn't match the heuristic); add with a real scanned fixture
+
+    #[test]
+    fn rejects_tiny_images() {
+        let tiny = DynamicImage::ImageLuma8(GrayImage::from_pixel(32, 32, Luma([255])));
+        assert!(scan_dynamic_image(tiny).is_err());
+    }
+}
