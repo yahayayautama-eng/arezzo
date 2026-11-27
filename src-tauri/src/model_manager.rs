@@ -1,4 +1,5 @@
 use futures_util::StreamExt;
+use sha2::{Digest, Sha256, Sha512};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager};
@@ -35,17 +36,61 @@ struct PackDefinition {
     approx_size_mb: u32,
     license: &'static str,
     download_url: &'static str,
+    /// Pinned hash of the exact bytes served by `download_url`. Downloads that don't match are discarded.
+    expected: ExpectedHash,
+}
+
+#[derive(Clone, Copy)]
+enum ExpectedHash {
+    /// Hex SHA-256 (Hugging Face LFS `X-Linked-ETag`).
+    Sha256(&'static str),
+    /// Hex SHA-512 (NuGet catalog `packageHash`, converted from base64).
+    Sha512(&'static str),
+}
+
+enum Hasher {
+    Sha256(Sha256),
+    Sha512(Sha512),
+}
+
+impl Hasher {
+    fn new(expected: ExpectedHash) -> Self {
+        match expected {
+            ExpectedHash::Sha256(_) => Hasher::Sha256(Sha256::new()),
+            ExpectedHash::Sha512(_) => Hasher::Sha512(Sha512::new()),
+        }
+    }
+    fn update(&mut self, chunk: &[u8]) {
+        match self {
+            Hasher::Sha256(h) => h.update(chunk),
+            Hasher::Sha512(h) => h.update(chunk),
+        }
+    }
+    fn finish_hex(self) -> String {
+        let bytes: Vec<u8> = match self {
+            Hasher::Sha256(h) => h.finalize().to_vec(),
+            Hasher::Sha512(h) => h.finalize().to_vec(),
+        };
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
+fn expected_hex(expected: ExpectedHash) -> &'static str {
+    match expected {
+        ExpectedHash::Sha256(h) | ExpectedHash::Sha512(h) => h,
+    }
 }
 
 const MODEL_PACKS: &[PackDefinition] = &[
     PackDefinition {
         id: "ort-runtime",
         name: "ONNX Runtime Engine (Windows x64)",
-        description: "Microsoft ONNX Runtime shared library (MIT) required once to execute local Demucs, Basic Pitch, and OMR models.",
+        description: "Microsoft ONNX Runtime shared library (MIT) required once to execute local Demucs and Basic Pitch models.",
         file_name: "onnxruntime.dll",
         approx_size_mb: 14,
         license: "MIT",
         download_url: "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.20.1",
+        expected: ExpectedHash::Sha512("fc867bb4ee317aaa613460079fa754f80b5ee649ae826b102b0269976a89040ab8aed9768f68505a5527f8aa3161cc12e13a08c382b35d57731ee84c6b0d478d"),
     },
     PackDefinition {
         id: "quick-vocal",
@@ -55,6 +100,7 @@ const MODEL_PACKS: &[PackDefinition] = &[
         approx_size_mb: 166,
         license: "MIT",
         download_url: "https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/main/htdemucs_fp16weights.onnx",
+        expected: ExpectedHash::Sha256("d05c269d0178d2a72ad484b10b11dd370193fc923201c3b27a99f848745db70a"),
     },
     PackDefinition {
         id: "full-band",
@@ -64,24 +110,17 @@ const MODEL_PACKS: &[PackDefinition] = &[
         approx_size_mb: 316,
         license: "MIT",
         download_url: "https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/main/htdemucs.onnx",
+        expected: ExpectedHash::Sha256("68d0bf16428ef66e692cdff8a9ccf28f1ef3f69440d57e58605a4cc55fcc5e74"),
     },
     PackDefinition {
         id: "basic-pitch",
         name: "Stem-to-Sheet Pack (Basic Pitch)",
         description: "Spotify Basic Pitch ONNX (22.05 kHz mono) for polyphonic & vocal audio-to-MIDI/MusicXML transcription.",
         file_name: "basic_pitch.onnx",
-        approx_size_mb: 17,
+        approx_size_mb: 1,
         license: "Apache-2.0",
         download_url: "https://huggingface.co/AEmotionStudio/basic-pitch-onnx-models/resolve/main/nmp.onnx",
-    },
-    PackDefinition {
-        id: "omr-scanner",
-        name: "Sheet Scanner OMR Pack (oemer / SMT)",
-        description: "Optional ONNX symbol-segmentation checkpoint for printed/camera sheet scanning (or import local .onnx).",
-        file_name: "omr_scanner.onnx",
-        approx_size_mb: 120,
-        license: "MIT",
-        download_url: "",
+        expected: ExpectedHash::Sha256("2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec"),
     },
 ];
 
@@ -230,10 +269,6 @@ pub async fn download_model_pack(pack_id: String, app: AppHandle) -> Result<Mode
         .find(|p| p.id == pack_id)
         .ok_or_else(|| format!("Unknown model pack '{pack_id}'"))?;
 
-    if def.download_url.is_empty() {
-        return Err("This pack has no remote auto-download URL configured; import a local .onnx file instead.".to_string());
-    }
-
     let dir = models_dir(&app)?;
     let target_path = dir.join(def.file_name);
     let temp_path = dir.join(format!("{}.part", def.file_name));
@@ -262,10 +297,12 @@ pub async fn download_model_pack(pack_id: String, app: AppHandle) -> Result<Mode
     let mut stream = response.bytes_stream();
     let mut downloaded: u64 = 0;
     let mut last_pct: i32 = -1;
+    let mut hasher = Hasher::new(def.expected);
 
     use std::io::Write;
     while let Some(chunk_res) = stream.next().await {
         let chunk = chunk_res.map_err(|e| format!("Download stream interrupted: {e}"))?;
+        hasher.update(&chunk);
         file.write_all(&chunk)
             .map_err(|e| format!("Failed writing model chunk: {e}"))?;
         downloaded += chunk.len() as u64;
@@ -291,6 +328,15 @@ pub async fn download_model_pack(pack_id: String, app: AppHandle) -> Result<Mode
     }
     file.flush().map_err(|e| format!("Failed flushing model file: {e}"))?;
     drop(file);
+
+    let actual = hasher.finish_hex();
+    if actual != expected_hex(def.expected) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(format!(
+            "Integrity check failed for {}: downloaded file does not match the pinned hash. The download was discarded.",
+            def.file_name
+        ));
+    }
 
     if def.id == "ort-runtime" {
         extract_ort_dylib_from_nupkg(&temp_path, &target_path)?;
@@ -339,6 +385,7 @@ pub async fn import_local_model_pack(
         .find(|p| p.id == pack_id)
         .ok_or_else(|| format!("Unknown model pack '{pack_id}'"))?;
 
+    crate::audio_io::ensure_path_allowed(&app, &source_path)?;
     let src = Path::new(&source_path);
     if !src.is_file() {
         return Err(format!("Model file does not exist: {source_path}"));

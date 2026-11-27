@@ -9,6 +9,15 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .setup(|app| {
+            use tauri::Manager;
+            use tauri_plugin_fs::FsExt;
+            // Stems written by demucs_runner live here and are read back by the frontend.
+            let stems = app.path().app_cache_dir()?.join("stems");
+            std::fs::create_dir_all(&stems)?;
+            app.fs_scope().allow_directory(&stems, true)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             audio_io::probe_audio_metadata,
             audio_io::read_audio_file_bytes,

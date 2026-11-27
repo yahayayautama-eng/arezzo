@@ -1,5 +1,5 @@
-use crate::model_manager::resolve_model_path;
 use image::GrayImage;
+use crate::audio_io::ensure_path_allowed;
 use serde::Serialize;
 use tauri::AppHandle;
 
@@ -27,14 +27,15 @@ pub struct OmrScanResult {
 }
 
 /// Preprocesses a scanned sheet image from a file path (grayscale, contrast normalization, deskew check)
-/// and detects staff lines + notehead candidates offline (with optional OMR ONNX pack).
+/// and detects staff lines + notehead candidates offline with a staff-projection heuristic.
+/// No ONNX model is used: results are rough guesses meant for Tap-to-Fix editing.
 #[tauri::command]
 pub async fn scan_sheet_image(image_path: String, app: AppHandle) -> Result<OmrScanResult, String> {
-    let omr_onnx = resolve_model_path(&app, "omr_scanner.onnx");
+    ensure_path_allowed(&app, &image_path)?;
     tauri::async_runtime::spawn_blocking(move || {
         let dyn_img = image::open(&image_path)
             .map_err(|e| format!("Could not load sheet image '{image_path}': {e}"))?;
-        scan_dynamic_image(dyn_img, omr_onnx.as_deref())
+        scan_dynamic_image(dyn_img)
     })
     .await
     .map_err(|e| format!("OMR worker failed: {e}"))?
@@ -43,21 +44,17 @@ pub async fn scan_sheet_image(image_path: String, app: AppHandle) -> Result<OmrS
 /// Preprocesses in-memory PNG/JPEG bytes (for rendered PDF pages or browser-dropped sheet scans)
 /// and detects staff lines + notehead candidates offline.
 #[tauri::command]
-pub async fn scan_sheet_bytes(image_bytes: Vec<u8>, app: AppHandle) -> Result<OmrScanResult, String> {
-    let omr_onnx = resolve_model_path(&app, "omr_scanner.onnx");
+pub async fn scan_sheet_bytes(image_bytes: Vec<u8>) -> Result<OmrScanResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dyn_img = image::load_from_memory(&image_bytes)
             .map_err(|e| format!("Could not decode sheet image bytes: {e}"))?;
-        scan_dynamic_image(dyn_img, omr_onnx.as_deref())
+        scan_dynamic_image(dyn_img)
     })
     .await
     .map_err(|e| format!("OMR bytes worker failed: {e}"))?
 }
 
-fn scan_dynamic_image(
-    dyn_img: image::DynamicImage,
-    omr_onnx: Option<&std::path::Path>,
-) -> Result<OmrScanResult, String> {
+fn scan_dynamic_image(dyn_img: image::DynamicImage) -> Result<OmrScanResult, String> {
     let gray = dyn_img.to_luma8();
     let (w, h) = gray.dimensions();
 
@@ -185,7 +182,8 @@ fn scan_dynamic_image(
                     beat_start: beat,
                     beat_duration: 1.0,
                     measure: (beat / 4.0).floor() as usize + 1,
-                    confidence: if omr_onnx.is_some() { 0.86 } else { 0.64 },
+                    // ponytail: fixed heuristic confidence; derive per-note score if a real OMR model lands
+                    confidence: 0.5,
                 });
                 beat += 1.0;
                 x += (step_x as f32 * 2.2) as usize;
@@ -197,10 +195,8 @@ fn scan_dynamic_image(
 
     let warning = if staves.is_empty() {
         Some("No clear 5-line staves detected. Try cropping closer or increasing scan contrast, or edit notes directly in the Tap-to-Fix editor.".to_string())
-    } else if omr_onnx.is_none() {
-        Some("Scanned with built-in staff projection heuristic (no OMR ONNX pack installed). Use Tap-to-Fix below to refine any note.".to_string())
     } else {
-        None
+        Some("Scanned with a built-in staff-projection heuristic: pitches are approximate and every note is one beat long. Use Tap-to-Fix below to correct notes.".to_string())
     };
 
     Ok(OmrScanResult {
@@ -208,11 +204,7 @@ fn scan_dynamic_image(
         height: h,
         deskew_degrees,
         detected_staves: staves.len(),
-        engine_used: if omr_onnx.is_some() {
-            "omr-onnx+projection".into()
-        } else {
-            "staff-projection-heuristic".into()
-        },
+        engine_used: "staff-projection-heuristic".into(),
         notes,
         warning,
     })

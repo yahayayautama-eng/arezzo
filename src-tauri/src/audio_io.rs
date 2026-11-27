@@ -10,6 +10,18 @@ use symphonia::core::formats::FormatOptions;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
+use tauri::AppHandle;
+use tauri_plugin_fs::FsExt;
+
+/// Rejects paths outside the fs scope. The scope holds files the user picked in the
+/// native dialog plus the app's stem cache, so a compromised webview can't read arbitrary files.
+pub fn ensure_path_allowed(app: &AppHandle, path: &str) -> Result<(), String> {
+    if app.fs_scope().is_allowed(path) {
+        Ok(())
+    } else {
+        Err(format!("Access denied: '{path}' was not selected through the file dialog."))
+    }
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,7 +34,8 @@ pub struct AudioMetadata {
 
 /// Probes an MP3 or WAV file header off the UI thread using Symphonia.
 #[tauri::command]
-pub async fn probe_audio_metadata(path: String) -> Result<AudioMetadata, String> {
+pub async fn probe_audio_metadata(path: String, app: AppHandle) -> Result<AudioMetadata, String> {
+    ensure_path_allowed(&app, &path)?;
     tauri::async_runtime::spawn_blocking(move || probe_sync(&path))
         .await
         .map_err(|e| format!("Audio probe task failed: {e}"))?
@@ -30,7 +43,8 @@ pub async fn probe_audio_metadata(path: String) -> Result<AudioMetadata, String>
 
 /// Reads raw bytes of a local or cached audio file (WAV/MP3) for WebAudio decoding.
 #[tauri::command]
-pub async fn read_audio_file_bytes(path: String) -> Result<Vec<u8>, String> {
+pub async fn read_audio_file_bytes(path: String, app: AppHandle) -> Result<Vec<u8>, String> {
+    ensure_path_allowed(&app, &path)?;
     tauri::async_runtime::spawn_blocking(move || {
         std::fs::read(&path).map_err(|e| format!("Could not read audio file '{path}': {e}"))
     })

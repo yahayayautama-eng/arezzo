@@ -1,4 +1,4 @@
-use crate::audio_io::decode_and_resample;
+use crate::audio_io::{decode_and_resample, ensure_path_allowed};
 use crate::model_manager::{init_ort_env, resolve_model_path};
 use ort::session::Session;
 use ort::value::Tensor;
@@ -52,6 +52,7 @@ pub async fn transcribe_audio_to_notes(
     audio_path: String,
     app: AppHandle,
 ) -> Result<TranscriptionResult, String> {
+    ensure_path_allowed(&app, &audio_path)?;
     let model_path = resolve_model_path(&app, "basic_pitch.onnx");
     tauri::async_runtime::spawn_blocking(move || {
         emit_progress(&app, "Decoding & resampling to 22.05 kHz mono…", 10.0);
