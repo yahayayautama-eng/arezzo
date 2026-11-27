@@ -1,0 +1,26 @@
+mod audio_io;
+mod basic_pitch_runner;
+mod demucs_runner;
+mod model_manager;
+mod omr_runner;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .invoke_handler(tauri::generate_handler![
+            audio_io::probe_audio_metadata,
+            audio_io::read_audio_file_bytes,
+            model_manager::list_model_packs,
+            model_manager::download_model_pack,
+            model_manager::import_local_model_pack,
+            model_manager::delete_model_pack,
+            demucs_runner::split_stems,
+            basic_pitch_runner::transcribe_audio_to_notes,
+            omr_runner::scan_sheet_image,
+            omr_runner::scan_sheet_bytes
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Arezzo");
+}

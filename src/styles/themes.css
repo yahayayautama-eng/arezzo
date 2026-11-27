@@ -1,0 +1,348 @@
+/* Self-hosted offline fonts */
+@font-face {
+  font-family: "Schibsted Grotesk";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/schibsted-grotesk-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Newsreader";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("/fonts/newsreader-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Newsreader";
+  font-style: italic;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("/fonts/newsreader-italic-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Archivo";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/archivo-latin.woff2") format("woff2");
+}
+
+/* ============================================================
+   Theme 1 (Default): Guidonian Rubricated Studio
+   ============================================================ */
+:root,
+[data-theme="guidonian"] {
+  color-scheme: dark;
+  --font-ui: "Schibsted Grotesk", system-ui, -apple-system, sans-serif;
+  --font-display: "Schibsted Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --bg-canvas: #0e1015;
+  --bg-header: #14171f;
+  --bg-surface: #161a22;
+  --bg-elevated: #1c212c;
+  --bg-recessed: #0b0d11;
+
+  --border-subtle: #262b38;
+  --border-strong: #353c4e;
+
+  --text-primary: #f2ede4;
+  --text-secondary: #b7b3aa;
+  --text-muted: #7c8394;
+
+  --accent-primary: #e5a93b;
+  --accent-primary-fg: #0e1015;
+  --accent-secondary: #e05a47;
+  --accent-secondary-fg: #ffffff;
+
+  --rubric-a: #e05a47;
+  --rubric-b: #e5a93b;
+  --loop-fill: rgba(229, 169, 59, 0.09);
+  --playhead: #f2ede4;
+
+  --wave-idle: #363d4e;
+  --wave-active: #c9c2b5;
+
+  --meter-low: #34d399;
+  --meter-mid: #e5a93b;
+  --meter-hot: #e05a47;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+}
+
+/* ============================================================
+   Theme 2: Saville Pulsar Sleeve
+   ============================================================ */
+[data-theme="saville"] {
+  color-scheme: dark;
+  --font-ui: "Archivo", system-ui, sans-serif;
+  --font-display: "Archivo", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --bg-canvas: #070709;
+  --bg-header: #0b0b0e;
+  --bg-surface: #0e0e12;
+  --bg-elevated: #16161c;
+  --bg-recessed: #050507;
+
+  --border-subtle: #1f1f27;
+  --border-strong: #32323e;
+
+  --text-primary: #f5f5f2;
+  --text-secondary: #b3b3bc;
+  --text-muted: #7a7a86;
+
+  --accent-primary: #f5f5f2;
+  --accent-primary-fg: #070709;
+  --accent-secondary: #e63946;
+  --accent-secondary-fg: #ffffff;
+
+  --rubric-a: #e63946;
+  --rubric-b: #f4a261;
+  --loop-fill: rgba(255, 255, 255, 0.05);
+  --playhead: #2a9d8f;
+
+  --wave-idle: #2e2e38;
+  --wave-active: #f5f5f2;
+
+  --meter-low: #2a9d8f;
+  --meter-mid: #f4a261;
+  --meter-hot: #e63946;
+
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+}
+
+/* ============================================================
+   Theme 3: Urtext Daylight Edition (Warm Parchment Light)
+   ============================================================ */
+[data-theme="urtext"] {
+  color-scheme: light;
+  --font-ui: "Schibsted Grotesk", system-ui, sans-serif;
+  --font-display: "Newsreader", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --bg-canvas: #f5f1e8;
+  --bg-header: #efe9dc;
+  --bg-surface: #faf7f0;
+  --bg-elevated: #ffffff;
+  --bg-recessed: #e8e1d3;
+
+  --border-subtle: #d6cebe;
+  --border-strong: #b8ae9b;
+
+  --text-primary: #1c1917;
+  --text-secondary: #4a453f;
+  --text-muted: #6e675e;
+
+  --accent-primary: #9f2b23;
+  --accent-primary-fg: #faf7f0;
+  --accent-secondary: #1e5a4c;
+  --accent-secondary-fg: #faf7f0;
+
+  --rubric-a: #9f2b23;
+  --rubric-b: #1e5a4c;
+  --loop-fill: rgba(159, 43, 35, 0.08);
+  --playhead: #1c1917;
+
+  --wave-idle: #c5bcac;
+  --wave-active: #292524;
+
+  --meter-low: #1e5a4c;
+  --meter-mid: #b45309;
+  --meter-hot: #9f2b23;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+}
+
+/* ============================================================
+   Theme 4: Darkroom Zone Exposure
+   ============================================================ */
+[data-theme="darkroom"] {
+  color-scheme: dark;
+  --font-ui: "Schibsted Grotesk", system-ui, sans-serif;
+  --font-display: "Schibsted Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --bg-canvas: #141518;
+  --bg-header: #1a1c20;
+  --bg-surface: #1c1e23;
+  --bg-elevated: #24272e;
+  --bg-recessed: #101114;
+
+  --border-subtle: #2e313a;
+  --border-strong: #424652;
+
+  --text-primary: #ecebe6;
+  --text-secondary: #b5b5b0;
+  --text-muted: #82858e;
+
+  --accent-primary: #e84393;
+  --accent-primary-fg: #ffffff;
+  --accent-secondary: #d4d2cc;
+  --accent-secondary-fg: #141518;
+
+  --rubric-a: #e84393;
+  --rubric-b: #a29bfe;
+  --loop-fill: rgba(232, 67, 147, 0.10);
+  --playhead: #ecebe6;
+
+  --wave-idle: #424652;
+  --wave-active: #e2dfd7;
+
+  --meter-low: #55efc4;
+  --meter-mid: #fdcb6e;
+  --meter-hot: #e84393;
+
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+}
+
+/* ============================================================
+   Theme 5: Stage Wayfinding Signal
+   ============================================================ */
+[data-theme="wayfinding"] {
+  color-scheme: dark;
+  --font-ui: "Schibsted Grotesk", system-ui, sans-serif;
+  --font-display: "Archivo", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --bg-canvas: #101216;
+  --bg-header: #facc15;
+  --bg-surface: #161920;
+  --bg-elevated: #1e222b;
+  --bg-recessed: #0b0d11;
+
+  --border-subtle: #2a303d;
+  --border-strong: #3d4557;
+
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+
+  --header-fg: #0b0d11;
+  --header-border: #eab308;
+
+  --accent-primary: #facc15;
+  --accent-primary-fg: #0b0d11;
+  --accent-secondary: #38bdf8;
+  --accent-secondary-fg: #0b0d11;
+
+  --rubric-a: #facc15;
+  --rubric-b: #38bdf8;
+  --loop-fill: rgba(250, 204, 21, 0.10);
+  --playhead: #ffffff;
+
+  --wave-idle: #333b4d;
+  --wave-active: #facc15;
+
+  --meter-low: #4ade80;
+  --meter-mid: #facc15;
+  --meter-hot: #fb7185;
+
+  --radius-sm: 4px;
+  --radius-md: 5px;
+  --radius-lg: 6px;
+}
+
+/* ============================================================
+   Theme 6: Choir Rehearsal Folio
+   ============================================================ */
+[data-theme="choir-folio"] {
+  color-scheme: dark;
+  --font-ui: "Schibsted Grotesk", system-ui, sans-serif;
+  --font-display: "Schibsted Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --bg-canvas: #111318;
+  --bg-header: #171a22;
+  --bg-surface: #1a1e27;
+  --bg-elevated: #222734;
+  --bg-recessed: #0c0e12;
+
+  --border-subtle: #282d3b;
+  --border-strong: #394054;
+
+  --text-primary: #edeae4;
+  --text-secondary: #b4bac8;
+  --text-muted: #7f8799;
+
+  --accent-primary: #38bdf8;
+  --accent-primary-fg: #09131c;
+  --accent-secondary: #f59e0b;
+  --accent-secondary-fg: #111318;
+
+  --rubric-a: #38bdf8;
+  --rubric-b: #f59e0b;
+  --loop-fill: rgba(56, 189, 248, 0.10);
+  --playhead: #edeae4;
+
+  --wave-idle: #394156;
+  --wave-active: #38bdf8;
+
+  --meter-low: #34d399;
+  --meter-mid: #f59e0b;
+  --meter-hot: #fb7185;
+
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+}
+
+/* ============================================================
+   Theme 7: Studio Daylight (Crisp Neutral Light)
+   ============================================================ */
+[data-theme="daylight"] {
+  color-scheme: light;
+  --font-ui: "Schibsted Grotesk", system-ui, sans-serif;
+  --font-display: "Schibsted Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --bg-canvas: #f4f6f9;
+  --bg-header: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f8fafc;
+  --bg-recessed: #e9edf3;
+
+  --border-subtle: #dce2ec;
+  --border-strong: #b8c2d2;
+
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+
+  --accent-primary: #2563eb;
+  --accent-primary-fg: #ffffff;
+  --accent-secondary: #dc2626;
+  --accent-secondary-fg: #ffffff;
+
+  --rubric-a: #dc2626;
+  --rubric-b: #2563eb;
+  --loop-fill: rgba(37, 99, 235, 0.08);
+  --playhead: #0f172a;
+
+  --wave-idle: #cbd5e1;
+  --wave-active: #1e293b;
+
+  --meter-low: #16a34a;
+  --meter-mid: #d97706;
+  --meter-hot: #dc2626;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+}

@@ -1,0 +1,30 @@
+[package]
+name = "arezzo"
+version = "0.1.0"
+description = "Arezzo — Offline Music Practice, Sheet Scanner & Vocal Coach"
+authors = ["Arezzo Studio"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "arezzo_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+symphonia = { version = "0.5", features = ["mp3", "wav", "pcm"] }
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic"] }
+rubato = "5.1.0"
+hound = "3.5.1"
+rustfft = "6.4.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls"] }
+futures-util = "0.3"
+zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }

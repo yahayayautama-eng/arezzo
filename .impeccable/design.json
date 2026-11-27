@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-27T01:02:00Z",
+  "title": "Design System: Arezzo Studio",
+  "extensions": {
+    "colorMeta": {
+      "guidonian-saffron": {
+        "role": "primary",
+        "displayName": "Guidonian Saffron",
+        "canonical": "oklch(76% 0.14 78)",
+        "tonalRamp": ["#2d210b", "#4c3711", "#6f5019", "#976d22", "#be892d", "#e5a93b", "#efc573", "#f8e2b6"]
+      },
+      "guidonian-vermilion": {
+        "role": "secondary",
+        "displayName": "Guidonian Vermilion",
+        "canonical": "oklch(62% 0.18 28)",
+        "tonalRamp": ["#2c110d", "#4c1b15", "#6f281f", "#953629", "#bc4737", "#e05a47", "#ec8a7c", "#f7c4bc"]
+      },
+      "obsidian-canvas": {
+        "role": "neutral",
+        "displayName": "Obsidian Canvas",
+        "canonical": "oklch(17% 0.01 260)",
+        "tonalRamp": ["#090a0d", "#0e1015", "#14171f", "#1c212c", "#262b38", "#353c4e", "#7c8394", "#f2ede4"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Schibsted Grotesk", "purpose": "Workspace headings and section labels." },
+      "body": { "displayName": "Schibsted Grotesk", "purpose": "UI controls, descriptions, and channel labels." },
+      "mono": { "displayName": "JetBrains Mono", "purpose": "Tabular timecodes, tempo %, semitones, and dB readouts." }
+    },
+    "shadows": [
+      { "name": "popover-elevated", "value": "0 20px 36px rgba(0, 0, 0, 0.45)", "purpose": "Theme Switcher popover menu." }
+    ],
+    "motion": [
+      { "name": "ease-instrument", "value": "cubic-bezier(0.22, 1, 0.36, 1)", "purpose": "Crisp studio deceleration for menus, channel entrances, and theme transitions." }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Transport Play Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary rehearsal playback toggle in the transport bar.",
+      "html": "<button class=\"ds-btn-play\">Play</button>",
+      "css": ".ds-btn-play { background: var(--accent-primary, #e5a93b); color: var(--accent-primary-fg, #0e1015); padding: 6px 16px; border-radius: 6px; font-weight: 600; font-size: 12px; border: none; cursor: pointer; transition: transform 120ms cubic-bezier(0.22,1,0.36,1); } .ds-btn-play:active { transform: scale(0.95); }"
+    },
+    {
+      "name": "Mute / Solo Chip",
+      "kind": "chip",
+      "description": "Compact tactile channel isolation toggle.",
+      "html": "<button class=\"ds-ms-chip ds-ms-solo\">S</button>",
+      "css": ".ds-ms-chip { width: 28px; height: 24px; border-radius: 4px; border: 1px solid var(--border-subtle, #262b38); background: var(--bg-recessed, #0b0d11); color: var(--text-secondary, #b7b3aa); font-size: 11px; font-weight: 700; cursor: pointer; } .ds-ms-solo { background: var(--rubric-b, #e5a93b); border-color: var(--rubric-b, #e5a93b); color: #0e1015; }"
+    },
+    {
+      "name": "Tabular Readout Strip",
+      "kind": "custom",
+      "description": "Hairline-ruled fixed parameter cells for Tempo, Key, Loop A, and Loop B.",
+      "html": "<div class=\"ds-readouts\"><div class=\"ds-cell\"><span>TEMPO</span><strong>85%</strong></div><div class=\"ds-cell\"><span>LOOP A</span><strong style=\"color:#e05a47\">00:04.0</strong></div></div>",
+      "css": ".ds-readouts { display: inline-flex; border: 1px solid #262b38; border-radius: 6px; background: #0b0d11; overflow: hidden; } .ds-cell { padding: 4px 10px; border-right: 1px solid #262b38; display: flex; flex-direction: column; font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; } .ds-cell:last-child { border-right: none; } .ds-cell span { font-size: 9px; color: #7c8394; } .ds-cell strong { font-size: 12px; color: #f2ede4; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Guidonian Rubricated Desk",
+    "overview": "Arezzo is an offline music practice workspace designed for solo vocalists and choir singers rehearsing in dimly lit rooms as well as bright daylight rehearsal spaces. Its default identity draws directly from Guido of Arezzo's 11th-century rubricated staff—pairing a calm obsidian-slate ground with razor-sharp vermilion and saffron anchor lines so phrase boundaries, playhead position, and mute/solo states read instantaneously without eye strain.",
+    "keyCharacteristics": [
+      "Dim-room obsidian default paired with true daylight paper/alabaster skins (urtext, daylight)",
+      "Hairline 1px structural separation instead of heavy drop shadows or glowing neon borders",
+      "Tabular monospaced figures (JetBrains Mono) for every timecode, tempo percentage, semitone shift, and dB readout",
+      "Motion confined to purposeful state acknowledgment (cubic-bezier(0.22, 1, 0.36, 1)) and full prefers-reduced-motion parity"
+    ],
+    "rules": [
+      { "name": "The Rubric Restraint Rule", "body": "Vermilion and saffron mark active musical anchors (Play, Loop A/B, Mute, Solo, active tempo) and never decorate idle panels or static chrome.", "section": "colors" },
+      { "name": "The Tabular Numeric Rule", "body": "Every changing musical measurement (timecode, tempo, semitone, gain) uses font-variant-numeric: tabular-nums so columns stay locked while scrubbing.", "section": "typography" },
+      { "name": "The Hairline Plane Rule", "body": "Panels divide with 1px seams and tonal contrast rather than drop shadows or glass blur decoration.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do preserve keyboard shortcuts (Space, L, [, ], ArrowLeft/ArrowRight) across every theme.",
+      "Do keep at least one high-contrast light skin (urtext, daylight) synchronized with all semantic tokens.",
+      "Do isolate destructive actions (channel removal) away from frequent Mute/Solo taps."
+    ],
+    "donts": [
+      "Don't add decorative glow halos or bouncing animations to idle studio controls.",
+      "Don't hardcode theme colors inside components—always consume --bg-*, --text-*, --rubric-*, and --accent-* variables.",
+      "Don't block the UI thread during audio decoding or DSP updates."
+    ]
+  }
+}

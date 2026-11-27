@@ -1,0 +1,39 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Tauri / Rust build artifacts & installers
+src-tauri/target/
+
+# On-demand AI model checkpoints & ONNX Runtime DLLs
+models/
+*.onnx
+*.onnx.data
+onnxruntime.dll
+
+# Impeccable runtime scratch & review artifacts
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/questions/
+.impeccable/config.local.json
+.impeccable/decision-payload.json
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+*.tsbuildinfo
+
+# Local AI coding harness skill folders
+.agent/
+.agents/
+.claude/
+.dsh/
+.gemini/
+.grok/
+.kiro/
+.opencode/
+.pi/
+.qoder/
