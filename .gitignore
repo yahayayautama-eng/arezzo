@@ -30,6 +30,7 @@ Thumbs.db
 .agent/
 .agents/
 .claude/
+.codex/
 .dsh/
 .gemini/
 .grok/
@@ -37,3 +38,4 @@ Thumbs.db
 .opencode/
 .pi/
 .qoder/
+.remember/
