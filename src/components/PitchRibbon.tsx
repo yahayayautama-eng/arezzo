@@ -11,6 +11,30 @@ import {
 import { useProjectStore } from '../store/projectStore';
 import { midiToNoteLabel, midiToSolfege, transposeFifths } from '../utils/musicXml';
 
+export interface TakeHistoryItem {
+  id: string;
+  title: string;
+  voice: string;
+  accuracy: number;
+  frames: number;
+  timestamp: string;
+}
+
+const TAKE_HISTORY_KEY = 'arezzo.studio.takeHistory';
+
+function loadTakeHistory(): TakeHistoryItem[] {
+  try {
+    const raw = localStorage.getItem(TAKE_HISTORY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as TakeHistoryItem[];
+      if (Array.isArray(parsed)) return parsed.slice(0, 6);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return [];
+}
+
 export function PitchRibbon() {
   const scoreProject = useProjectStore((s) => s.scoreProject);
   const semitones = useProjectStore((s) => s.semitones);
@@ -25,6 +49,7 @@ export function PitchRibbon() {
   const [selectedVoice, setSelectedVoice] = useState<string>('');
   const [liveFrame, setLiveFrame] = useState<LivePitchFrame | null>(null);
   const [samples, setSamples] = useState<PitchRibbonSample[]>([]);
+  const [takeHistory, setTakeHistory] = useState<TakeHistoryItem[]>(() => loadTakeHistory());
 
   const trackerRef = useRef<MicPitchTracker | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -64,10 +89,35 @@ export function PitchRibbon() {
     };
   }, []);
 
+  const takeAccuracy = useMemo(() => computeTakeAccuracy(samples), [samples]);
+
+  const recordCompletedTake = useCallback(() => {
+    const scoredCount = samples.filter((s) => s.targetMidi !== null && s.detectedMidi !== null).length;
+    if (takeAccuracy === null || scoredCount < 5) return;
+    const item: TakeHistoryItem = {
+      id: `take-${Date.now()}`,
+      title: scoreProject?.title ?? 'Practice Phrase',
+      voice: activeVoice,
+      accuracy: takeAccuracy,
+      frames: scoredCount,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+    setTakeHistory((prev) => {
+      const next = [item, ...prev].slice(0, 6);
+      try {
+        localStorage.setItem(TAKE_HISTORY_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, [samples, takeAccuracy, scoreProject?.title, activeVoice]);
+
   const toggleMic = async () => {
     if (listening) {
       await trackerRef.current?.stop();
       setListening(false);
+      recordCompletedTake();
       return;
     }
     setMicError(null);
@@ -111,8 +161,6 @@ export function PitchRibbon() {
   useEffect(() => {
     trackerRef.current?.setNoiseGate(noiseGate);
   }, [noiseGate]);
-
-  const takeAccuracy = useMemo(() => computeTakeAccuracy(samples), [samples]);
 
   // Draw scrolling YIN pitch ribbon against target vocal note lanes
   useEffect(() => {
@@ -382,6 +430,20 @@ export function PitchRibbon() {
           </div>
         )}
       </div>
+
+      {takeHistory.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-tabular">
+          <span className="uppercase tracking-wider text-[var(--text-muted)]">Recent Takes:</span>
+          {takeHistory.map((item) => (
+            <span
+              key={item.id}
+              className="px-2 py-0.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+            >
+              {item.voice} · <strong className="text-[var(--text-primary)]">{item.accuracy}%</strong> ({item.timestamp})
+            </span>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

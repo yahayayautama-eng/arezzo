@@ -47,6 +47,7 @@ export function SheetViewer() {
   const osmdContainerRef = useRef<HTMLDivElement>(null);
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null);
   const lastCursorQuarterRef = useRef<number>(-1);
+  const svgNoteMapRef = useRef<Map<string, string>>(new Map());
   const [osmdReady, setOsmdReady] = useState(false);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -77,6 +78,41 @@ export function SheetViewer() {
       await osmd.load(musicXmlString);
       if (cancelled) return;
       osmd.render();
+
+      // Map rendered SVG note IDs -> ScoreNote IDs for click-to-select in Tap-to-Fix
+      const noteMap = new Map<string, string>();
+      const proj = useProjectStore.getState().scoreProject;
+      const transposeSt = useProjectStore.getState().semitones;
+      if (proj && osmd.GraphicSheet?.MeasureList) {
+        for (const staffMeasures of osmd.GraphicSheet.MeasureList) {
+          for (const gm of staffMeasures ?? []) {
+            for (const se of gm?.staffEntries ?? []) {
+              for (const gve of se?.graphicalVoiceEntries ?? []) {
+                for (const gn of gve?.notes ?? []) {
+                  const vfGn = gn as unknown as { getSVGId?: () => string };
+                  const rawId = vfGn.getSVGId?.();
+                  const src = gn.sourceNote;
+                  if (!rawId || !src || src.isRest()) continue;
+                  const beat = (src.getAbsoluteTimestamp?.().RealValue ?? 0) * 4;
+                  const pitchHt = src.Pitch?.getHalfTone?.();
+                  if (pitchHt === undefined) continue;
+                  const match = proj.notes.find(
+                    (n) =>
+                      Math.abs(n.beatStart - beat) < 0.25 &&
+                      Math.abs(n.midi + transposeSt - (pitchHt + 12)) <= 1
+                  );
+                  if (match) {
+                    noteMap.set(rawId, match.id);
+                    noteMap.set(`vf-${rawId}`, match.id);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      svgNoteMapRef.current = noteMap;
+
       if (osmd.cursor) {
         osmd.cursor.show();
         osmd.cursor.reset();
@@ -267,6 +303,17 @@ export function SheetViewer() {
       {/* Read-Mode Score Paper Surface (Always high-contrast ivory paper for stage/music-stand legibility) */}
       <div className="flex-1 min-h-[260px] grid grid-cols-1 lg:grid-cols-12 gap-3 overflow-hidden">
         <div
+          onClick={(e) => {
+            const target = e.target as HTMLElement | null;
+            const staveNote = target?.closest('.vf-stavenote') as Element | null;
+            if (!staveNote) return;
+            const svgId = staveNote.getAttribute('id') || '';
+            const mapped = svgNoteMapRef.current.get(svgId);
+            if (mapped) {
+              setSelectedNoteId(mapped);
+              setEditorOpen(true);
+            }
+          }}
           className={`${
             editorOpen || pdfPreviewUrl ? 'lg:col-span-8' : 'lg:col-span-12'
           } rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[#FAF7F0] text-[#1C1917] overflow-y-auto p-4 sm:p-6 shadow-inner`}

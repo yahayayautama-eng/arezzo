@@ -184,18 +184,26 @@ fn select_basic_pitch_tensors<'a>(
     if named_88.is_empty() {
         return None;
     }
+    // Spotify Basic Pitch (`nmp.onnx`) exports TF names: `StatefulPartitionedCall:1` (note)
+    // and `StatefulPartitionedCall:2` (onset). Match explicit names or TF suffixes first.
+    let is_note = |name: &str| {
+        let lower = name.to_ascii_lowercase();
+        lower.contains("note") || lower.ends_with(":1")
+    };
+    let is_onset = |name: &str| {
+        let lower = name.to_ascii_lowercase();
+        lower.contains("onset") || lower.ends_with(":2")
+    };
+
     let note_entry = named_88
         .iter()
-        .find(|(name, _, _)| {
-            let lower = name.to_ascii_lowercase();
-            lower.contains("note") || (!lower.contains("onset") && !lower.contains("contour"))
-        })
+        .find(|(name, _, _)| is_note(name))
+        .or_else(|| named_88.iter().find(|(name, _, _)| !is_onset(name)))
         .or_else(|| named_88.first())?;
 
-    let onset_entry = named_88.iter().find(|(name, frames, _)| {
-        let lower = name.to_ascii_lowercase();
-        lower.contains("onset") && *frames == note_entry.1
-    });
+    let onset_entry = named_88
+        .iter()
+        .find(|(name, frames, _)| is_onset(name) && *frames == note_entry.1 && name != &note_entry.0);
 
     Some((
         note_entry.1,
@@ -403,13 +411,77 @@ mod tests {
         let mut note = vec![0.0f32; 2 * 88];
         note[39] = 0.9; // MIDI 60
         let named = vec![
-            ("onset".to_string(), 2usize, onset),
-            ("note".to_string(), 2usize, note),
+            ("onset".to_string(), 2usize, onset.clone()),
+            ("note".to_string(), 2usize, note.clone()),
         ];
         let (_, selected_note, selected_onset) =
             select_basic_pitch_tensors(&named).expect("note tensor should be found");
         assert!((selected_note[39] - 0.9).abs() < 1e-6);
         assert!(selected_onset.is_some());
+
+        // Also verify TF SavedModel names used by AEmotionStudio/basic-pitch-onnx-models (`nmp.onnx`)
+        let tf_named = vec![
+            ("StatefulPartitionedCall:2".to_string(), 2usize, onset),
+            ("StatefulPartitionedCall:1".to_string(), 2usize, note),
+        ];
+        let (_, tf_note, tf_onset) =
+            select_basic_pitch_tensors(&tf_named).expect("TF note tensor (:1) should be selected");
+        assert!((tf_note[39] - 0.9).abs() < 1e-6);
+        assert!(tf_onset.is_some());
+    }
+
+    #[test]
+    #[ignore = "requires downloaded onnxruntime.dll and basic_pitch.onnx in %APPDATA%/app.arezzo.studio/models"]
+    fn live_onnx_transcribes_a4_and_c5_melody() {
+        let appdata = std::env::var("APPDATA").expect("APPDATA env missing");
+        let models = std::path::PathBuf::from(appdata).join("app.arezzo.studio").join("models");
+        let dll = models.join("onnxruntime.dll");
+        let model = models.join("basic_pitch.onnx");
+        assert!(dll.is_file(), "onnxruntime.dll missing");
+        assert!(model.is_file(), "basic_pitch.onnx missing");
+
+        let env = ort::init_from(&dll).unwrap().with_name("test-bp").build().unwrap();
+        let mut session = Session::builder(&env).unwrap().commit_from_file(&model).unwrap();
+        let input_name = session.inputs().first().unwrap().name().to_string();
+
+        // 1.988s at 22.05 kHz: A4 (0.15s..0.95s) then C5 (1.05s..1.85s)
+        let mut buf = vec![0.0f32; BASIC_PITCH_WINDOW];
+        for (i, sample) in buf.iter_mut().enumerate() {
+            let t = i as f32 / BASIC_PITCH_SAMPLE_RATE as f32;
+            if (0.15..0.95).contains(&t) {
+                *sample = 0.5 * (2.0 * std::f32::consts::PI * 440.0 * t).sin();
+            } else if (1.05..1.85).contains(&t) {
+                *sample = 0.5 * (2.0 * std::f32::consts::PI * 523.25 * t).sin();
+            }
+        }
+        let tensor = Tensor::from_array(([1usize, BASIC_PITCH_WINDOW, 1], buf)).unwrap();
+        let outputs = session.run(ort::inputs![input_name.as_str() => tensor]).unwrap();
+        let mut named_88 = Vec::new();
+        for (n, v) in outputs.iter() {
+            if let Ok((shape, data)) = v.try_extract_tensor::<f32>() {
+                let dims: Vec<usize> = shape.iter().map(|&d| d as usize).collect();
+                if dims.len() == 3 && dims[2] == 88 {
+                    named_88.push((n.to_string(), dims[1], data.to_vec()));
+                }
+            }
+        }
+        let (frames, note_probs, onset_probs) = select_basic_pitch_tensors(&named_88).unwrap();
+        let mut active = [None; 88];
+        let mut prev_onset = [0.0f32; 88];
+        let mut notes = Vec::new();
+        decode_posterior_frames(
+            note_probs,
+            onset_probs,
+            frames,
+            0.0,
+            BASIC_PITCH_HOP_FRAMES as f64 / BASIC_PITCH_SAMPLE_RATE as f64,
+            &mut active,
+            &mut prev_onset,
+            &mut notes,
+        );
+        let midis: Vec<u8> = notes.iter().map(|n| n.midi).collect();
+        assert!(midis.contains(&69), "expected A4 (69), got {:?}", midis);
+        assert!(midis.contains(&72), "expected C5 (72), got {:?}", midis);
     }
 
     #[test]

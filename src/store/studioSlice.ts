@@ -19,6 +19,61 @@ export const STUDIO_THEMES: ThemeMeta[] = [
 
 const TRACK_ACCENTS = ['#E05A47', '#E5A93B', '#38BDF8', '#34D399', '#A78BFA', '#FB7185'];
 const THEME_STORAGE_KEY = 'arezzo.studio.theme';
+const TRACK_PREFS_KEY = 'arezzo.studio.trackPrefs';
+
+interface TrackPref {
+  tempo: number;
+  semitones: number;
+  loopEnabled: boolean;
+  loopA: number;
+  loopB: number;
+}
+
+function loadTrackPref(sourceKey: string): TrackPref | null {
+  try {
+    const raw = localStorage.getItem(TRACK_PREFS_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, TrackPref>;
+    return map[sourceKey] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function saveTrackPref(sourceKey: string | undefined, pref: TrackPref): void {
+  if (!sourceKey) return;
+  try {
+    const raw = localStorage.getItem(TRACK_PREFS_KEY);
+    const map: Record<string, TrackPref> = raw ? (JSON.parse(raw) as Record<string, TrackPref>) : {};
+    map[sourceKey] = pref;
+    const keys = Object.keys(map);
+    if (keys.length > 24) {
+      delete map[keys[0]];
+    }
+    localStorage.setItem(TRACK_PREFS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function persistCurrentTrackPref(state: {
+  tracks: MixerTrack[];
+  tempo: number;
+  semitones: number;
+  loopEnabled: boolean;
+  loopA: number;
+  loopB: number;
+}): void {
+  const key = state.tracks[0]?.sourceLabel;
+  if (!key) return;
+  saveTrackPref(key, {
+    tempo: state.tempo,
+    semitones: state.semitones,
+    loopEnabled: state.loopEnabled,
+    loopA: state.loopA,
+    loopB: state.loopB,
+  });
+}
 
 function loadInitialTheme(): ThemeId {
   try {
@@ -132,12 +187,19 @@ export const createStudioSlice: StateCreator<ProjectState, [], [], StudioSlice> 
       const nextTracks = [...existingTracks, ...added];
       const maxDuration = Math.max(...nextTracks.map((t) => t.duration), 0);
       const current = get();
+      const savedPref = replaceExisting ? loadTrackPref(nextTracks[0]?.sourceLabel ?? '') : null;
       const shouldInitLoop = current.loopB <= current.loopA || replaceExisting;
-      const nextBounds = shouldInitLoop
+      const nextBounds = savedPref
+        ? clampLoopBounds(savedPref.loopA, savedPref.loopB, maxDuration)
+        : shouldInitLoop
         ? clampLoopBounds(maxDuration * 0.2, maxDuration * 0.65, maxDuration)
         : clampLoopBounds(current.loopA, current.loopB, maxDuration);
+      const nextLoopEnabled = savedPref ? savedPref.loopEnabled : current.loopEnabled;
+      const nextTempo = savedPref ? clampTempo(savedPref.tempo) : current.tempo;
+      const nextSemitones = savedPref ? clampSemitones(savedPref.semitones) : current.semitones;
 
-      await rehearsalEngine.setLoop(current.loopEnabled, nextBounds.loopA, nextBounds.loopB);
+      await rehearsalEngine.setLoop(nextLoopEnabled, nextBounds.loopA, nextBounds.loopB);
+      await rehearsalEngine.setTempoAndSemitones(nextTempo, nextSemitones);
       rehearsalEngine.applyMixerGains(nextTracks);
 
       set({
@@ -145,6 +207,9 @@ export const createStudioSlice: StateCreator<ProjectState, [], [], StudioSlice> 
         duration: maxDuration,
         currentTime: replaceExisting ? 0 : current.currentTime,
         isPlaying: replaceExisting ? false : current.isPlaying,
+        tempo: nextTempo,
+        semitones: nextSemitones,
+        loopEnabled: nextLoopEnabled,
         loopA: nextBounds.loopA,
         loopB: nextBounds.loopB,
         isLoading: false,
@@ -243,6 +308,7 @@ export const createStudioSlice: StateCreator<ProjectState, [], [], StudioSlice> 
     const clamped = clampTempo(tempo);
     const { semitones } = get();
     set({ tempo: clamped });
+    persistCurrentTrackPref({ ...get(), tempo: clamped });
     await rehearsalEngine.setTempoAndSemitones(clamped, semitones);
   },
 
@@ -253,6 +319,7 @@ export const createStudioSlice: StateCreator<ProjectState, [], [], StudioSlice> 
       semitones: clamped,
       musicXmlString: rebuildXmlFor(scoreProject, clamped, showSolfege),
     });
+    persistCurrentTrackPref({ ...get(), semitones: clamped });
     await rehearsalEngine.setTempoAndSemitones(tempo, clamped);
   },
 
@@ -261,6 +328,7 @@ export const createStudioSlice: StateCreator<ProjectState, [], [], StudioSlice> 
     const next = !loopEnabled;
     const bounds = clampLoopBounds(loopA, loopB > loopA ? loopB : duration, duration);
     set({ loopEnabled: next, loopA: bounds.loopA, loopB: bounds.loopB });
+    persistCurrentTrackPref({ ...get(), loopEnabled: next, loopA: bounds.loopA, loopB: bounds.loopB });
     await rehearsalEngine.setLoop(next, bounds.loopA, bounds.loopB);
   },
 
@@ -268,6 +336,7 @@ export const createStudioSlice: StateCreator<ProjectState, [], [], StudioSlice> 
     const { duration, loopEnabled } = get();
     const bounds = clampLoopBounds(rawA, rawB, duration);
     set({ loopA: bounds.loopA, loopB: bounds.loopB });
+    persistCurrentTrackPref({ ...get(), loopA: bounds.loopA, loopB: bounds.loopB });
     await rehearsalEngine.setLoop(loopEnabled, bounds.loopA, bounds.loopB);
   },
 
@@ -275,6 +344,7 @@ export const createStudioSlice: StateCreator<ProjectState, [], [], StudioSlice> 
     const { currentTime, loopB, duration } = get();
     const bounds = clampLoopBounds(currentTime, Math.max(currentTime + 0.5, loopB), duration);
     set({ loopA: bounds.loopA, loopB: bounds.loopB, loopEnabled: true });
+    persistCurrentTrackPref({ ...get(), loopEnabled: true, loopA: bounds.loopA, loopB: bounds.loopB });
     await rehearsalEngine.setLoop(true, bounds.loopA, bounds.loopB);
   },
 
@@ -282,6 +352,7 @@ export const createStudioSlice: StateCreator<ProjectState, [], [], StudioSlice> 
     const { currentTime, loopA, duration } = get();
     const bounds = clampLoopBounds(Math.min(loopA, Math.max(0, currentTime - 0.5)), currentTime, duration);
     set({ loopA: bounds.loopA, loopB: bounds.loopB, loopEnabled: true });
+    persistCurrentTrackPref({ ...get(), loopEnabled: true, loopA: bounds.loopA, loopB: bounds.loopB });
     await rehearsalEngine.setLoop(true, bounds.loopA, bounds.loopB);
   },
 

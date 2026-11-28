@@ -354,3 +354,55 @@ fn compute_demucs_stft(left: &[f32], right: &[f32]) -> (Vec<f32>, usize, usize) 
     }
     (out, freq_bins, frames)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires downloaded onnxruntime.dll and htdemucs_fp16weights.onnx in %APPDATA%/app.arezzo.studio/models"]
+    fn live_onnx_demucs_separates_segment_without_shape_mismatch() {
+        let appdata = std::env::var("APPDATA").expect("APPDATA env missing");
+        let models = std::path::PathBuf::from(appdata).join("app.arezzo.studio").join("models");
+        let dll = models.join("onnxruntime.dll");
+        let model = models.join("htdemucs_fp16weights.onnx");
+        assert!(dll.is_file(), "onnxruntime.dll missing");
+        assert!(model.is_file(), "htdemucs_fp16weights.onnx missing");
+
+        let env = ort::init_from(&dll).unwrap().with_name("test-demucs").build().unwrap();
+        let mut session = Session::builder(&env).unwrap().commit_from_file(&model).unwrap();
+        let input_names: Vec<String> = session.inputs().iter().map(|i| i.name().to_string()).collect();
+        assert!(!input_names.is_empty());
+
+        let seg_l: Vec<f32> = (0..DEMUCS_SEGMENT_SAMPLES)
+            .map(|i| 0.2 * (2.0 * std::f32::consts::PI * 440.0 * (i as f32 / DEMUCS_SAMPLE_RATE as f32)).sin())
+            .collect();
+        let seg_r = seg_l.clone();
+        let mut mix_flat = Vec::with_capacity(2 * DEMUCS_SEGMENT_SAMPLES);
+        mix_flat.extend_from_slice(&seg_l);
+        mix_flat.extend_from_slice(&seg_r);
+
+        let mix_tensor = Tensor::from_array(([1usize, 2, DEMUCS_SEGMENT_SAMPLES], mix_flat)).unwrap();
+        let outputs = if input_names.len() >= 2 {
+            let (stft_data, freq_bins, frames) = compute_demucs_stft(&seg_l, &seg_r);
+            let stft_tensor = Tensor::from_array(([1usize, 4, freq_bins, frames], stft_data)).unwrap();
+            session.run(ort::inputs![
+                input_names[0].as_str() => mix_tensor,
+                input_names[1].as_str() => stft_tensor
+            ]).unwrap()
+        } else {
+            session.run(ort::inputs![input_names[0].as_str() => mix_tensor]).unwrap()
+        };
+
+        let mut found_4_stems = false;
+        for (_, val) in outputs.iter() {
+            if let Ok((shape, _)) = val.try_extract_tensor::<f32>() {
+                let dims: Vec<usize> = shape.iter().map(|&d| d as usize).collect();
+                if dims == [1, 4, 2, DEMUCS_SEGMENT_SAMPLES] {
+                    found_4_stems = true;
+                }
+            }
+        }
+        assert!(found_4_stems, "expected [1, 4, 2, {}] stems tensor", DEMUCS_SEGMENT_SAMPLES);
+    }
+}
