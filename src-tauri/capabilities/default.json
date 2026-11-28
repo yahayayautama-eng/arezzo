@@ -8,6 +8,7 @@
     "core:event:default",
     "dialog:default",
     "fs:default",
-    "fs:allow-read-file"
+    "fs:allow-read-file",
+    "fs:allow-write-file"
   ]
 }

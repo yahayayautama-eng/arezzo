@@ -5,9 +5,11 @@ import {
   AudioLines,
   ChevronDown,
   ChevronUp,
+  Download,
   FileUp,
   Languages,
   Music,
+  Plus,
   ScanLine,
   Trash2,
   Wand2,
@@ -33,12 +35,18 @@ export function SheetViewer() {
   const synthesizeScoreToMixer = useProjectStore((s) => s.synthesizeScoreToMixer);
   const importMusicXmlText = useProjectStore((s) => s.importMusicXmlText);
   const updateScoreNoteMidi = useProjectStore((s) => s.updateScoreNoteMidi);
+  const updateScoreNoteTiming = useProjectStore((s) => s.updateScoreNoteTiming);
+  const addScoreNote = useProjectStore((s) => s.addScoreNote);
   const deleteScoreNote = useProjectStore((s) => s.deleteScoreNote);
+  const updateScoreMeta = useProjectStore((s) => s.updateScoreMeta);
+  const exportMusicXml = useProjectStore((s) => s.exportMusicXml);
+  const exportMidi = useProjectStore((s) => s.exportMidi);
   const scanSheetImagePath = useProjectStore((s) => s.scanSheetImagePath);
   const scanSheetBytes = useProjectStore((s) => s.scanSheetBytes);
 
   const osmdContainerRef = useRef<HTMLDivElement>(null);
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null);
+  const lastCursorQuarterRef = useRef<number>(-1);
   const [osmdReady, setOsmdReady] = useState(false);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -72,6 +80,7 @@ export function SheetViewer() {
       if (osmd.cursor) {
         osmd.cursor.show();
         osmd.cursor.reset();
+        lastCursorQuarterRef.current = 0;
       }
       setOsmdReady(true);
     };
@@ -85,21 +94,26 @@ export function SheetViewer() {
     };
   }, [musicXmlString]);
 
-  // Sync live OSMD cursor to audio playhead beat
+  // Sync live OSMD cursor incrementally to audio playhead beat (supports >512 steps)
   useEffect(() => {
     const osmd = osmdRef.current;
     if (!osmd || !osmdReady || !scoreProject || !osmd.cursor) return;
     const beatSec = 60 / Math.max(30, scoreProject.bpm);
     const targetQuarter = Math.max(0, currentTime / beatSec);
 
-    osmd.cursor.reset();
-    let safety = 0;
-    while (!osmd.cursor.Iterator.EndReached && safety < 512) {
-      const curQuarter = osmd.cursor.Iterator.currentTimeStamp.RealValue * 4;
-      if (curQuarter >= targetQuarter - 0.12) break;
-      osmd.cursor.next();
-      safety++;
+    if (targetQuarter + 0.12 < lastCursorQuarterRef.current || lastCursorQuarterRef.current < 0) {
+      osmd.cursor.reset();
+      lastCursorQuarterRef.current = 0;
     }
+
+    let curQuarter = osmd.cursor.Iterator.currentTimeStamp.RealValue * 4;
+    let guard = 0;
+    while (!osmd.cursor.Iterator.EndReached && curQuarter < targetQuarter - 0.12 && guard < 4096) {
+      osmd.cursor.next();
+      curQuarter = osmd.cursor.Iterator.currentTimeStamp.RealValue * 4;
+      guard++;
+    }
+    lastCursorQuarterRef.current = curQuarter;
   }, [currentTime, osmdReady, scoreProject, isPlaying]);
 
   const activeFifths = useMemo(
@@ -196,7 +210,7 @@ export function SheetViewer() {
             type="button"
             whileTap={{ scale: 0.96 }}
             disabled={!scoreProject || scoreProject.notes.length === 0}
-            onClick={() => void synthesizeScoreToMixer()}
+            onClick={() => void synthesizeScoreToMixer(true)}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-semibold disabled:opacity-40 cursor-pointer"
             style={{
               backgroundColor: 'var(--accent-primary)',
@@ -206,6 +220,28 @@ export function SheetViewer() {
             <AudioLines className="w-3.5 h-3.5" />
             <span>Play Score SATB</span>
           </motion.button>
+
+          <button
+            type="button"
+            disabled={!scoreProject || scoreProject.notes.length === 0}
+            onClick={() => void exportMusicXml()}
+            title="Export MusicXML (.musicxml)"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>XML</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!scoreProject || scoreProject.notes.length === 0}
+            onClick={() => void exportMidi()}
+            title="Export Standard MIDI (.mid)"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>MIDI</span>
+          </button>
 
           <button
             type="button"
@@ -282,10 +318,59 @@ export function SheetViewer() {
               <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 Tap-to-Fix Note Editor
               </span>
-              <span className="text-[11px] font-mono-tabular text-[var(--text-muted)]">
-                {scoreProject?.notes.length ?? 0} notes
-              </span>
+              <div className="flex items-center gap-1.5">
+                {tracks.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={!scoreProject || scoreProject.notes.length === 0}
+                    onClick={() => void synthesizeScoreToMixer(false)}
+                    title="Add synthesized score guide parts alongside current audio tracks"
+                    className="px-2 py-0.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-recessed)] hover:border-[var(--border-strong)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
+                  >
+                    + Mix Guide
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => addScoreNote()}
+                  title="Append quarter note"
+                  className="flex items-center gap-0.5 px-2 py-0.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-recessed)] hover:border-[var(--border-strong)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Note</span>
+                </button>
+              </div>
             </div>
+
+            {scoreProject && (
+              <div className="grid grid-cols-2 gap-2 p-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-recessed)] text-[11px]">
+                <label className="flex items-center justify-between gap-1 text-[var(--text-secondary)]">
+                  <span>BPM</span>
+                  <input
+                    type="number"
+                    min={40}
+                    max={200}
+                    value={Math.round(scoreProject.bpm)}
+                    onChange={(e) => updateScoreMeta({ bpm: Number(e.target.value) })}
+                    className="w-14 px-1.5 py-0.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-right font-mono-tabular text-[var(--text-primary)]"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-1 text-[var(--text-secondary)]">
+                  <span>Key</span>
+                  <select
+                    value={scoreProject.fifths}
+                    onChange={(e) => updateScoreMeta({ fifths: Number(e.target.value) })}
+                    className="px-1 py-0.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono-tabular text-[var(--text-primary)]"
+                  >
+                    {[-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((f) => (
+                      <option key={f} value={f}>
+                        {keyNameFromFifths(f)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
 
             <div className="flex flex-col gap-1.5 max-h-[340px] overflow-y-auto pr-1">
               {(scoreProject?.notes ?? []).map((note) => {
@@ -309,10 +394,32 @@ export function SheetViewer() {
                         {midiToSolfege(transposedMidi, activeFifths)}
                       </span>
                       <span className="text-[11px] text-[var(--text-muted)] truncate">
-                        {note.voice} · b{note.beatStart.toFixed(1)}
+                        {note.voice} · b{note.beatStart.toFixed(1)} · {note.beatDuration}b
                       </span>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          updateScoreNoteTiming(note.id, 0, -0.5);
+                        }}
+                        title="Shorten duration (-0.5 beat)"
+                        className="px-1 py-0.5 text-[10px] font-mono-tabular rounded-[var(--radius-sm)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] cursor-pointer"
+                      >
+                        -d
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          updateScoreNoteTiming(note.id, 0, 0.5);
+                        }}
+                        title="Lengthen duration (+0.5 beat)"
+                        className="px-1 py-0.5 text-[10px] font-mono-tabular rounded-[var(--radius-sm)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] cursor-pointer"
+                      >
+                        +d
+                      </button>
                       <button
                         type="button"
                         onClick={(e) => {

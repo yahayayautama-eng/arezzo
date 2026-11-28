@@ -148,3 +148,74 @@ export async function readDroppedFiles(fileList: FileList | null): Promise<Picke
     }))
   );
 }
+
+const SHEET_EXTENSIONS = ['musicxml', 'xml', 'png', 'jpg', 'jpeg', 'webp', 'pdf'];
+
+export async function readDroppedPaths(paths: string[]): Promise<{
+  audio: PickedAudioFile[];
+  sheets: PickedSheetFile[];
+}> {
+  if (!isTauriRuntime() || paths.length === 0) {
+    return { audio: [], sheets: [] };
+  }
+  const { readFile } = await import('@tauri-apps/plugin-fs');
+  const audio: PickedAudioFile[] = [];
+  const sheets: PickedSheetFile[] = [];
+
+  for (const fullPath of paths) {
+    const name = fullPath.split(/[\\/]/).pop() || 'Dropped File';
+    const ext = name.split('.').pop()?.toLowerCase() ?? '';
+    const isAudio = AUDIO_EXTENSIONS.includes(ext);
+    const isSheet = SHEET_EXTENSIONS.includes(ext);
+    if (!isAudio && !isSheet) continue;
+
+    try {
+      const raw = await readFile(fullPath);
+      const bytes = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+      if (isAudio) {
+        audio.push({ name, bytes, sourceLabel: name, filePath: fullPath });
+      } else {
+        const kind: PickedSheetFile['kind'] =
+          ext === 'pdf' ? 'pdf' : ext === 'musicxml' || ext === 'xml' ? 'musicxml' : 'image';
+        sheets.push({ name, bytes, filePath: fullPath, kind });
+      }
+    } catch {
+      // Skip unreadable directories or unsupported dropped paths
+    }
+  }
+  return { audio, sheets };
+}
+
+export async function saveExportFile(
+  defaultName: string,
+  filterLabel: string,
+  extensions: string[],
+  content: Uint8Array | string
+): Promise<string | null> {
+  const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
+  if (isTauriRuntime()) {
+    const [{ save }, { writeFile }] = await Promise.all([
+      import('@tauri-apps/plugin-dialog'),
+      import('@tauri-apps/plugin-fs'),
+    ]);
+    const dest = await save({
+      defaultPath: defaultName,
+      title: `Save ${filterLabel}`,
+      filters: [{ name: filterLabel, extensions }],
+    });
+    if (!dest) return null;
+    await writeFile(dest, bytes);
+    return dest;
+  }
+
+  const blobBytes = new Uint8Array(bytes.byteLength);
+  blobBytes.set(bytes);
+  const blob = new Blob([blobBytes.buffer], { type: 'application/octet-stream' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = defaultName;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return defaultName;
+}

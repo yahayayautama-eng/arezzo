@@ -54,6 +54,7 @@ pub async fn transcribe_audio_to_notes(
 ) -> Result<TranscriptionResult, String> {
     ensure_path_allowed(&app, &audio_path)?;
     let model_path = resolve_model_path(&app, "basic_pitch.onnx");
+    let used_onnx = model_path.is_some();
     tauri::async_runtime::spawn_blocking(move || {
         emit_progress(&app, "Decoding & resampling to 22.05 kHz mono…", 10.0);
         let mono = decode_and_resample(&audio_path, BASIC_PITCH_SAMPLE_RATE, 1)?;
@@ -75,7 +76,7 @@ pub async fn transcribe_audio_to_notes(
         Ok(TranscriptionResult {
             notes: quantized,
             estimated_bpm,
-            engine_used: if resolve_model_path(&app, "basic_pitch.onnx").is_some() {
+            engine_used: if used_onnx {
                 "basic-pitch-onnx".into()
             } else {
                 "yin-monophonic-fallback".into()
@@ -108,6 +109,7 @@ fn run_basic_pitch_onnx(
     let step = BASIC_PITCH_WINDOW - 2048;
     let total_windows = ((samples.len().saturating_sub(1)) / step) + 1;
     let mut active_midi: [Option<(f64, f32)>; 88] = [None; 88];
+    let mut prev_onset = [0.0f32; 88];
     let mut notes = Vec::new();
 
     for w in 0..total_windows {
@@ -123,45 +125,33 @@ fn run_basic_pitch_onnx(
             .run(ort::inputs![input_name.as_str() => tensor])
             .map_err(|e| format!("Basic Pitch ONNX inference error: {e}"))?;
 
-        // Locate 88-key note posterior tensor [1, T, 88]
-        let mut note_probs: Option<(usize, Vec<f32>)> = None;
-        for (_, val) in outputs.iter() {
+        // Named output extraction: Basic Pitch exports multiple [1, T, 88] tensors (note & onset).
+        let mut named_88: Vec<(String, usize, Vec<f32>)> = Vec::new();
+        for (out_name, val) in outputs.iter() {
             if let Ok((shape, data)) = val.try_extract_tensor::<f32>() {
                 let dims: Vec<usize> = shape.iter().map(|&d| d as usize).collect();
                 if dims.len() == 3 && dims[2] == 88 {
-                    note_probs = Some((dims[1], data.to_vec()));
-                    break;
+                    named_88.push((out_name.to_string(), dims[1], data.to_vec()));
                 }
             }
         }
 
-        if let Some((frames, probs)) = note_probs {
+        if let Some((frames, note_probs, onset_probs)) = select_basic_pitch_tensors(&named_88) {
             let valid_frames = ((valid as f64 / BASIC_PITCH_WINDOW as f64) * frames as f64)
                 .ceil() as usize;
             let frame_dur = BASIC_PITCH_HOP_FRAMES as f64 / BASIC_PITCH_SAMPLE_RATE as f64;
             let win_start_time = start_sample as f64 / BASIC_PITCH_SAMPLE_RATE as f64;
 
-            for t in 0..valid_frames.min(frames) {
-                let abs_time = win_start_time + t as f64 * frame_dur;
-                for k in 0..88 {
-                    let p = probs[t * 88 + k];
-                    if p >= 0.45 {
-                        if active_midi[k].is_none() {
-                            active_midi[k] = Some((abs_time, p));
-                        }
-                    } else if let Some((s_time, peak_p)) = active_midi[k].take() {
-                        let dur = abs_time - s_time;
-                        if dur >= 0.06 {
-                            notes.push(TranscribedNote {
-                                midi: (21 + k) as u8,
-                                start_seconds: s_time,
-                                duration_seconds: dur,
-                                velocity: peak_p.clamp(0.2, 1.0),
-                            });
-                        }
-                    }
-                }
-            }
+            decode_posterior_frames(
+                note_probs,
+                onset_probs,
+                valid_frames.min(frames),
+                win_start_time,
+                frame_dur,
+                &mut active_midi,
+                &mut prev_onset,
+                &mut notes,
+            );
         }
 
         let pct = 25.0 + ((w + 1) as f64 / total_windows as f64) * 65.0;
@@ -186,6 +176,83 @@ fn run_basic_pitch_onnx(
     drop(session);
     notes.sort_by(|a, b| a.start_seconds.partial_cmp(&b.start_seconds).unwrap_or(std::cmp::Ordering::Equal));
     Ok(notes)
+}
+
+fn select_basic_pitch_tensors<'a>(
+    named_88: &'a [(String, usize, Vec<f32>)],
+) -> Option<(usize, &'a [f32], Option<&'a [f32]>)> {
+    if named_88.is_empty() {
+        return None;
+    }
+    let note_entry = named_88
+        .iter()
+        .find(|(name, _, _)| {
+            let lower = name.to_ascii_lowercase();
+            lower.contains("note") || (!lower.contains("onset") && !lower.contains("contour"))
+        })
+        .or_else(|| named_88.first())?;
+
+    let onset_entry = named_88.iter().find(|(name, frames, _)| {
+        let lower = name.to_ascii_lowercase();
+        lower.contains("onset") && *frames == note_entry.1
+    });
+
+    Some((
+        note_entry.1,
+        &note_entry.2,
+        onset_entry.map(|(_, _, data)| data.as_slice()),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_posterior_frames(
+    note_probs: &[f32],
+    onset_probs: Option<&[f32]>,
+    frame_count: usize,
+    win_start_time: f64,
+    frame_dur: f64,
+    active_midi: &mut [Option<(f64, f32)>; 88],
+    prev_onset: &mut [f32; 88],
+    notes: &mut Vec<TranscribedNote>,
+) {
+    for t in 0..frame_count {
+        let abs_time = win_start_time + t as f64 * frame_dur;
+        for k in 0..88 {
+            let idx = t * 88 + k;
+            let p = note_probs[idx];
+            let onset_p = onset_probs.map(|o| o[idx]).unwrap_or(0.0);
+            let is_onset_peak = onset_p >= 0.45 && prev_onset[k] < 0.45;
+            prev_onset[k] = onset_p;
+
+            if p >= 0.45 {
+                if let Some((s_time, peak_p)) = active_midi[k] {
+                    if is_onset_peak && abs_time - s_time >= 0.08 {
+                        notes.push(TranscribedNote {
+                            midi: (21 + k) as u8,
+                            start_seconds: s_time,
+                            duration_seconds: abs_time - s_time,
+                            velocity: peak_p.clamp(0.2, 1.0),
+                        });
+                        active_midi[k] = Some((abs_time, p.max(onset_p)));
+                    } else if p > peak_p {
+                        active_midi[k] = Some((s_time, p));
+                    }
+                } else {
+                    active_midi[k] = Some((abs_time, p));
+                }
+            } else if let Some((s_time, peak_p)) = active_midi[k].take() {
+                let dur = abs_time - s_time;
+                if dur >= 0.06 {
+                    notes.push(TranscribedNote {
+                        midi: (21 + k) as u8,
+                        start_seconds: s_time,
+                        duration_seconds: dur,
+                        velocity: peak_p.clamp(0.2, 1.0),
+                    });
+                }
+            }
+        }
+    }
 }
 
 /// Pure-Rust YIN monophonic melody extractor for instant offline transcription without ONNX packs.
@@ -324,4 +391,46 @@ fn quantize_notes(notes: Vec<TranscribedNote>, bpm: f64) -> Vec<TranscribedNote>
             n
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefers_note_tensor_over_onset_even_when_onset_is_first() {
+        let onset = vec![0.1f32; 2 * 88];
+        let mut note = vec![0.0f32; 2 * 88];
+        note[39] = 0.9; // MIDI 60
+        let named = vec![
+            ("onset".to_string(), 2usize, onset),
+            ("note".to_string(), 2usize, note),
+        ];
+        let (_, selected_note, selected_onset) =
+            select_basic_pitch_tensors(&named).expect("note tensor should be found");
+        assert!((selected_note[39] - 0.9).abs() < 1e-6);
+        assert!(selected_onset.is_some());
+    }
+
+    #[test]
+    fn onset_peak_splits_repeated_notes_of_same_pitch() {
+        let frames = 12usize;
+        let mut note = vec![0.0f32; frames * 88];
+        let mut onset = vec![0.0f32; frames * 88];
+        let k = 39usize; // C4 (MIDI 60)
+        for t in 0..10 {
+            note[t * 88 + k] = 0.85;
+        }
+        onset[0 * 88 + k] = 0.8;
+        onset[5 * 88 + k] = 0.8;
+
+        let mut active = [None; 88];
+        let mut prev_onset = [0.0f32; 88];
+        let mut out = Vec::new();
+        decode_posterior_frames(&note, Some(&onset), frames, 0.0, 0.02, &mut active, &mut prev_onset, &mut out);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].midi, 60);
+        assert_eq!(out[1].midi, 60);
+        assert!((out[1].start_seconds - 0.10).abs() < 1e-6);
+    }
 }

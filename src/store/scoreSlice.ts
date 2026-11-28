@@ -2,8 +2,9 @@ import type { StateCreator } from 'zustand';
 import type { ProjectState } from './projectStore';
 import { rehearsalEngine } from '../audio/rehearsalEngine';
 import { synthesizeScoreToTracks } from '../audio/synthEngine';
+import { buildMidiBytes } from '../utils/midiExport';
 import { clampLoopBounds } from '../utils/audioMath';
-import { isTauriRuntime } from '../utils/fileImport';
+import { isTauriRuntime, saveExportFile } from '../utils/fileImport';
 import {
   buildMusicXml,
   createDemoScoreProject,
@@ -13,9 +14,50 @@ import {
 import type { MixerTrack, OmrScanResult, TranscriptionResult } from '../types/audio';
 import { errorText, omrResultToProject, rebuildXmlFor, type ProgressState } from './storeUtils';
 
-const demoScore = createDemoScoreProject();
+const SCORE_STORAGE_KEY = 'arezzo.studio.score';
+const SOLFEGE_STORAGE_KEY = 'arezzo.studio.solfege';
 
-/** Score, solfege, synth, transcription, and OMR (Milestones 3 & 5). */
+function loadInitialSolfege(): boolean {
+  try {
+    const raw = localStorage.getItem(SOLFEGE_STORAGE_KEY);
+    if (raw === 'false') return false;
+  } catch {
+    // Ignore storage errors
+  }
+  return true;
+}
+
+function loadInitialScore(): ScoreProject {
+  try {
+    const raw = localStorage.getItem(SCORE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as ScoreProject;
+      if (parsed && Array.isArray(parsed.notes) && typeof parsed.title === 'string') {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore invalid cached score
+  }
+  return createDemoScoreProject();
+}
+
+function persistScore(proj: ScoreProject | null): void {
+  try {
+    if (proj) {
+      localStorage.setItem(SCORE_STORAGE_KEY, JSON.stringify(proj));
+    } else {
+      localStorage.removeItem(SCORE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+const initialScore = loadInitialScore();
+const initialSolfege = loadInitialSolfege();
+
+/** Score, solfege, synth, transcription, export, and OMR (Milestones 3 & 5). */
 export interface ScoreSlice {
   scoreProject: ScoreProject | null;
   musicXmlString: string | null;
@@ -28,9 +70,14 @@ export interface ScoreSlice {
   loadDemoScore: () => void;
   importMusicXmlText: (xml: string, fileName: string) => void;
   transcribeTrackToScore: (trackId?: string) => Promise<void>;
-  synthesizeScoreToMixer: () => Promise<void>;
+  synthesizeScoreToMixer: (replaceExisting?: boolean) => Promise<void>;
   updateScoreNoteMidi: (noteId: string, deltaSemitones: number) => void;
+  updateScoreNoteTiming: (noteId: string, deltaBeatStart: number, deltaDuration: number) => void;
+  addScoreNote: (voice?: string) => void;
   deleteScoreNote: (noteId: string) => void;
+  updateScoreMeta: (patch: { bpm?: number; fifths?: number }) => void;
+  exportMusicXml: () => Promise<void>;
+  exportMidi: () => Promise<void>;
   scanSheetImagePath: (imagePath: string, title?: string) => Promise<void>;
   scanSheetBytes: (
     bytes: Uint8Array,
@@ -41,9 +88,9 @@ export interface ScoreSlice {
 }
 
 export const createScoreSlice: StateCreator<ProjectState, [], [], ScoreSlice> = (set, get) => ({
-  scoreProject: demoScore,
-  musicXmlString: buildMusicXml(demoScore, { semitones: 0, showSolfege: true }),
-  showSolfege: true,
+  scoreProject: initialScore,
+  musicXmlString: buildMusicXml(initialScore, { semitones: 0, showSolfege: initialSolfege }),
+  showSolfege: initialSolfege,
   transcriptionProgress: null,
   lastTranscriptionEngine: null,
   lastOmrScan: null,
@@ -51,6 +98,11 @@ export const createScoreSlice: StateCreator<ProjectState, [], [], ScoreSlice> = 
   toggleSolfege: () => {
     const next = !get().showSolfege;
     const { scoreProject, semitones } = get();
+    try {
+      localStorage.setItem(SOLFEGE_STORAGE_KEY, String(next));
+    } catch {
+      // Ignore storage errors
+    }
     set({
       showSolfege: next,
       musicXmlString: rebuildXmlFor(scoreProject, semitones, next),
@@ -60,6 +112,7 @@ export const createScoreSlice: StateCreator<ProjectState, [], [], ScoreSlice> = 
   loadDemoScore: () => {
     const proj = createDemoScoreProject();
     const { semitones, showSolfege } = get();
+    persistScore(proj);
     set({
       scoreProject: proj,
       musicXmlString: rebuildXmlFor(proj, semitones, showSolfege),
@@ -70,6 +123,7 @@ export const createScoreSlice: StateCreator<ProjectState, [], [], ScoreSlice> = 
   importMusicXmlText: (xml, fileName) => {
     const proj = parseMusicXmlToProject(xml, fileName);
     const { semitones, showSolfege } = get();
+    persistScore(proj);
     set({
       scoreProject: proj,
       musicXmlString: rebuildXmlFor(proj, semitones, showSolfege),
@@ -131,6 +185,7 @@ export const createScoreSlice: StateCreator<ProjectState, [], [], ScoreSlice> = 
         sourceLabel: target.name,
       };
       const { semitones, showSolfege } = get();
+      persistScore(proj);
       set({
         scoreProject: proj,
         musicXmlString: rebuildXmlFor(proj, semitones, showSolfege),
@@ -146,16 +201,18 @@ export const createScoreSlice: StateCreator<ProjectState, [], [], ScoreSlice> = 
     }
   },
 
-  synthesizeScoreToMixer: async () => {
-    const { scoreProject, semitones } = get();
+  synthesizeScoreToMixer: async (replaceExisting = true) => {
+    const { scoreProject, semitones, tracks } = get();
     if (!scoreProject || scoreProject.notes.length === 0) return;
 
     set({ isLoading: true, loadingLabel: 'Synthesizing SATB practice tracks from score…', errorMessage: null });
     try {
       const ctx = rehearsalEngine.getContext();
       const parts = synthesizeScoreToTracks(scoreProject, ctx);
-      rehearsalEngine.clearAllTracks();
-      const nextTracks: MixerTrack[] = [];
+      if (replaceExisting) {
+        rehearsalEngine.clearAllTracks();
+      }
+      const nextTracks: MixerTrack[] = replaceExisting ? [] : [...tracks];
 
       for (let i = 0; i < parts.length; i++) {
         const part = parts[i];
@@ -205,6 +262,57 @@ export const createScoreSlice: StateCreator<ProjectState, [], [], ScoreSlice> = 
         n.id === noteId ? { ...n, midi: Math.max(24, Math.min(108, n.midi + deltaSemitones)) } : n
       ),
     };
+    persistScore(updated);
+    set({
+      scoreProject: updated,
+      musicXmlString: rebuildXmlFor(updated, semitones, showSolfege),
+    });
+  },
+
+  updateScoreNoteTiming: (noteId, deltaBeatStart, deltaDuration) => {
+    const { scoreProject, semitones, showSolfege } = get();
+    if (!scoreProject) return;
+    const updated: ScoreProject = {
+      ...scoreProject,
+      notes: scoreProject.notes.map((n) =>
+        n.id === noteId
+          ? {
+              ...n,
+              beatStart: Math.max(0, Math.round((n.beatStart + deltaBeatStart) * 4) / 4),
+              beatDuration: Math.max(0.25, Math.min(8, Math.round((n.beatDuration + deltaDuration) * 4) / 4)),
+            }
+          : n
+      ),
+    };
+    persistScore(updated);
+    set({
+      scoreProject: updated,
+      musicXmlString: rebuildXmlFor(updated, semitones, showSolfege),
+    });
+  },
+
+  addScoreNote: (voice) => {
+    const { scoreProject, semitones, showSolfege } = get();
+    if (!scoreProject) return;
+    const targetVoice = voice || scoreProject.notes[0]?.voice || 'Soprano';
+    const voiceNotes = scoreProject.notes.filter((n) => n.voice === targetVoice);
+    const last = voiceNotes[voiceNotes.length - 1];
+    const beatStart = last ? last.beatStart + last.beatDuration : 0;
+    const midi = last ? last.midi : 60;
+    const updated: ScoreProject = {
+      ...scoreProject,
+      notes: [
+        ...scoreProject.notes,
+        {
+          id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          midi,
+          voice: targetVoice,
+          beatStart,
+          beatDuration: 1,
+        },
+      ],
+    };
+    persistScore(updated);
     set({
       scoreProject: updated,
       musicXmlString: rebuildXmlFor(updated, semitones, showSolfege),
@@ -218,10 +326,50 @@ export const createScoreSlice: StateCreator<ProjectState, [], [], ScoreSlice> = 
       ...scoreProject,
       notes: scoreProject.notes.filter((n) => n.id !== noteId),
     };
+    persistScore(updated);
     set({
       scoreProject: updated,
       musicXmlString: rebuildXmlFor(updated, semitones, showSolfege),
     });
+  },
+
+  updateScoreMeta: (patch) => {
+    const { scoreProject, semitones, showSolfege } = get();
+    if (!scoreProject) return;
+    const updated: ScoreProject = {
+      ...scoreProject,
+      bpm: patch.bpm !== undefined ? Math.max(40, Math.min(200, Math.round(patch.bpm))) : scoreProject.bpm,
+      fifths: patch.fifths !== undefined ? Math.max(-6, Math.min(6, Math.round(patch.fifths))) : scoreProject.fifths,
+    };
+    persistScore(updated);
+    set({
+      scoreProject: updated,
+      musicXmlString: rebuildXmlFor(updated, semitones, showSolfege),
+    });
+  },
+
+  exportMusicXml: async () => {
+    const { scoreProject, semitones, showSolfege } = get();
+    if (!scoreProject) return;
+    try {
+      const xml = buildMusicXml(scoreProject, { semitones, showSolfege });
+      const slug = scoreProject.title.replace(/[^a-z0-9-_]+/gi, '_').replace(/^_+|_+$/g, '') || 'arezzo_score';
+      await saveExportFile(`${slug}.musicxml`, 'MusicXML Score', ['musicxml', 'xml'], xml);
+    } catch (err) {
+      set({ errorMessage: errorText(err) });
+    }
+  },
+
+  exportMidi: async () => {
+    const { scoreProject, semitones } = get();
+    if (!scoreProject) return;
+    try {
+      const midi = buildMidiBytes(scoreProject, semitones);
+      const slug = scoreProject.title.replace(/[^a-z0-9-_]+/gi, '_').replace(/^_+|_+$/g, '') || 'arezzo_score';
+      await saveExportFile(`${slug}.mid`, 'Standard MIDI File', ['mid', 'midi'], midi);
+    } catch (err) {
+      set({ errorMessage: errorText(err) });
+    }
   },
 
   scanSheetImagePath: async (imagePath, title = 'Scanned Sheet') => {
@@ -237,6 +385,7 @@ export const createScoreSlice: StateCreator<ProjectState, [], [], ScoreSlice> = 
       const result = await invoke<OmrScanResult>('scan_sheet_image', { imagePath });
       const proj = omrResultToProject(result, title, 'omr');
       const { semitones, showSolfege } = get();
+      persistScore(proj);
       set({
         lastOmrScan: result,
         scoreProject: proj,
@@ -265,6 +414,7 @@ export const createScoreSlice: StateCreator<ProjectState, [], [], ScoreSlice> = 
         });
         const proj = omrResultToProject(result, title, 'omr-b');
         const { semitones, showSolfege } = get();
+        persistScore(proj);
         set({
           lastOmrScan: result,
           scoreProject: proj,
@@ -289,6 +439,7 @@ export const createScoreSlice: StateCreator<ProjectState, [], [], ScoreSlice> = 
     const demo = createDemoScoreProject();
     const proj: ScoreProject = { ...demo, title: `${title.replace(/\.[^/.]+$/, '')} (Preview)` };
     const { semitones, showSolfege } = get();
+    persistScore(proj);
     set({
       lastOmrScan: {
         width,

@@ -18,6 +18,27 @@ pub fn run() {
             app.fs_scope().allow_directory(&stems, true)?;
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                use tauri_plugin_fs::FsExt;
+                let scope = window.fs_scope();
+                for path in paths {
+                    let allowed_ext = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.to_ascii_lowercase())
+                        .is_some_and(|e| {
+                            matches!(
+                                e.as_str(),
+                                "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "musicxml" | "xml" | "png" | "jpg" | "jpeg" | "webp" | "pdf"
+                            )
+                        });
+                    if allowed_ext && path.is_file() {
+                        let _ = scope.allow_file(path);
+                    }
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             audio_io::probe_audio_metadata,
             audio_io::read_audio_file_bytes,

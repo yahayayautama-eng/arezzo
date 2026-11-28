@@ -84,7 +84,7 @@ fn expected_hex(expected: ExpectedHash) -> &'static str {
 const MODEL_PACKS: &[PackDefinition] = &[
     PackDefinition {
         id: "ort-runtime",
-        name: "ONNX Runtime Engine (Windows x64)",
+        name: "ONNX Runtime Engine",
         description: "Microsoft ONNX Runtime shared library (MIT) required once to execute local Demucs and Basic Pitch models.",
         file_name: "onnxruntime.dll",
         approx_size_mb: 14,
@@ -153,16 +153,28 @@ pub fn resolve_model_path(app: &AppHandle, file_name: &str) -> Option<PathBuf> {
     None
 }
 
-/// Initializes an ONNX Runtime environment using dynamic loading (`onnxruntime.dll` in `models/`,
-/// next to the executable, or system PATH). Keeps the base Tauri installer lightweight.
-pub fn init_ort_env(app: &AppHandle, name: &str) -> Result<ort::environment::Environment, String> {
-    let dylib_name = if cfg!(target_os = "windows") {
+fn ort_dylib_filename() -> &'static str {
+    if cfg!(target_os = "windows") {
         "onnxruntime.dll"
     } else if cfg!(target_os = "macos") {
         "libonnxruntime.dylib"
     } else {
         "libonnxruntime.so"
-    };
+    }
+}
+
+fn pack_file_name(def: &PackDefinition) -> &'static str {
+    if def.id == "ort-runtime" {
+        ort_dylib_filename()
+    } else {
+        def.file_name
+    }
+}
+
+/// Initializes an ONNX Runtime environment using dynamic loading (`onnxruntime.dll` / `.dylib` / `.so`
+/// in `models/`, next to the executable, or system PATH). Keeps the base Tauri installer lightweight.
+pub fn init_ort_env(app: &AppHandle, name: &str) -> Result<ort::environment::Environment, String> {
+    let dylib_name = ort_dylib_filename();
 
     if let Some(local_lib) = resolve_model_path(app, dylib_name) {
         let builder = ort::init_from(&local_lib)
@@ -217,7 +229,7 @@ fn extract_ort_dylib_from_nupkg(archive_path: &Path, target_path: &Path) -> Resu
         if let Ok(entry) = zip.by_index(i) {
             if let Ok(raw_name) = entry.name() {
                 let name = raw_name.replace('\\', "/");
-                if name == target_entry || name.ends_with("/onnxruntime.dll") {
+                if name == target_entry || name.ends_with(&format!("/{}", ort_dylib_filename())) {
                     found_idx = Some(i);
                     break;
                 }
@@ -239,7 +251,8 @@ pub async fn list_model_packs(app: AppHandle) -> Result<Vec<ModelPackInfo>, Stri
     let packs = MODEL_PACKS
         .iter()
         .map(|def| {
-            let resolved = resolve_model_path(&app, def.file_name);
+            let file_name = pack_file_name(def);
+            let resolved = resolve_model_path(&app, file_name);
             let installed_bytes = resolved
                 .as_ref()
                 .and_then(|p| std::fs::metadata(p).ok())
@@ -249,7 +262,7 @@ pub async fn list_model_packs(app: AppHandle) -> Result<Vec<ModelPackInfo>, Stri
                 id: def.id.to_string(),
                 name: def.name.to_string(),
                 description: def.description.to_string(),
-                file_name: def.file_name.to_string(),
+                file_name: file_name.to_string(),
                 approx_size_mb: def.approx_size_mb,
                 license: def.license.to_string(),
                 download_url: def.download_url.to_string(),
@@ -270,8 +283,9 @@ pub async fn download_model_pack(pack_id: String, app: AppHandle) -> Result<Mode
         .ok_or_else(|| format!("Unknown model pack '{pack_id}'"))?;
 
     let dir = models_dir(&app)?;
-    let target_path = dir.join(def.file_name);
-    let temp_path = dir.join(format!("{}.part", def.file_name));
+    let file_name = pack_file_name(def);
+    let target_path = dir.join(file_name);
+    let temp_path = dir.join(format!("{file_name}.part"));
 
     let client = reqwest::Client::builder()
         .user_agent("ArezzoStudio/0.1")
@@ -364,7 +378,7 @@ pub async fn download_model_pack(pack_id: String, app: AppHandle) -> Result<Mode
         id: def.id.to_string(),
         name: def.name.to_string(),
         description: def.description.to_string(),
-        file_name: def.file_name.to_string(),
+        file_name: file_name.to_string(),
         approx_size_mb: def.approx_size_mb,
         license: def.license.to_string(),
         download_url: def.download_url.to_string(),
@@ -428,7 +442,7 @@ pub async fn delete_model_pack(pack_id: String, app: AppHandle) -> Result<(), St
         .find(|p| p.id == pack_id)
         .ok_or_else(|| format!("Unknown model pack '{pack_id}'"))?;
     let dir = models_dir(&app)?;
-    let target = dir.join(def.file_name);
+    let target = dir.join(pack_file_name(def));
     if target.is_file() {
         std::fs::remove_file(&target)
             .map_err(|e| format!("Failed deleting model file: {e}"))?;

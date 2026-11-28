@@ -6,7 +6,7 @@ import { PracticeControls } from './components/PracticeControls';
 import { TransportHeader } from './components/TransportHeader';
 import { WaveformLooper } from './components/WaveformLooper';
 import { useProjectStore } from './store/projectStore';
-import { readDroppedFiles } from './utils/fileImport';
+import { isTauriRuntime, readDroppedFiles, readDroppedPaths } from './utils/fileImport';
 
 const SheetViewer = lazy(() => import('./components/SheetViewer').then((m) => ({ default: m.SheetViewer })));
 const PitchRibbon = lazy(() => import('./components/PitchRibbon').then((m) => ({ default: m.PitchRibbon })));
@@ -72,9 +72,50 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [togglePlayPause, toggleLoop, dropLoopAHere, dropLoopBHere, seek]);
 
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+    void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) =>
+      getCurrentWebview().onDragDropEvent(async (ev) => {
+        if (ev.payload.type === 'enter' || ev.payload.type === 'over') {
+          setIsDraggingFile(true);
+        } else if (ev.payload.type === 'leave') {
+          setIsDraggingFile(false);
+        } else if (ev.payload.type === 'drop') {
+          setIsDraggingFile(false);
+          const { audio, sheets } = await readDroppedPaths(ev.payload.paths);
+          if (audio.length > 0) {
+            const hasTracks = useProjectStore.getState().tracks.length > 0;
+            await useProjectStore.getState().importAudioFiles(audio, !hasTracks);
+          }
+          const sheet = sheets[0];
+          if (sheet) {
+            if (sheet.kind === 'musicxml') {
+              const xml = new TextDecoder().decode(sheet.bytes);
+              useProjectStore.getState().importMusicXmlText(xml, sheet.name);
+              useProjectStore.getState().setActiveTab('score');
+            } else if (sheet.kind === 'image' && sheet.filePath) {
+              await useProjectStore.getState().scanSheetImagePath(sheet.filePath, sheet.name);
+            } else if (sheet.kind === 'pdf') {
+              const { renderPdfPageToPng } = await import('./utils/pdfRenderer');
+              const page = await renderPdfPageToPng(sheet.bytes, 1, 2.0);
+              await useProjectStore.getState().scanSheetBytes(page.pngBytes, page.width, page.height, `${sheet.name} p.1`);
+            }
+          }
+        }
+      })
+    ).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
   const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDraggingFile(false);
+    if (isTauriRuntime()) return; // Handled natively by Tauri drag-drop listener with filesystem paths
     const files = await readDroppedFiles(e.dataTransfer.files);
     if (files.length > 0) {
       const hasTracks = useProjectStore.getState().tracks.length > 0;
